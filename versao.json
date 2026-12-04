@@ -1,7 +1,7 @@
 {
-  "versionCode": 7,
-  "versionName": "1.6",
-  "apk": "https://raw.githubusercontent.com/erikbrasil/rota-do-oficial-app/main/RotaDoOficial-1.6.apk",
-  "sha256": "fd6982d35a096688b6ae22bb07897e8d9fa543541a5a84ac448f8c9c90280157",
-  "notes": "Aviso de \"Cheguei\" no endereço, retornos de ontem na rota nova, aviso de endereço repetido (junta os mandados do mesmo prédio), apagar arrastando com Desfazer, backup automático no Google Drive e relatório do mês em PDF."
+  "versionCode": 8,
+  "versionName": "1.6.1",
+  "apk": "https://raw.githubusercontent.com/erikbrasil/rota-do-oficial-app/main/RotaDoOficial-1.6.1.apk",
+  "sha256": "8d481fc308a1fcec423a1c1aa5c1580752f49cc6cc879de12e51f6efedf1864b",
+  "notes": "Aviso de \"Cheguei\" no endereço, retornos de ontem na rota nova, aviso de endereço repetido (junta os mandados do mesmo prédio), apagar arrastando com Desfazer, backup automático no Google Drive e relatório do mês em PDF. E agora o app procura atualização toda vez que você volta para ele."
 }

@@ -1,7 +1,7 @@
 {
-  "versionCode": 5,
-  "versionName": "1.4",
-  "apk": "https://raw.githubusercontent.com/erikbrasil/rota-do-oficial-app/main/RotaDoOficial-1.4.apk",
-  "sha256": "164766fe9ee611dc56a60eb3f0bc43dc39d61ebaa8c67ce902d6d2a66dc4792f",
-  "notes": "Otimiza sozinho ao terminar de colocar os endereços e abre a rota inteira no Google Maps."
+  "versionCode": 6,
+  "versionName": "1.5",
+  "apk": "https://raw.githubusercontent.com/erikbrasil/rota-do-oficial-app/main/RotaDoOficial-1.5.apk",
+  "sha256": "79dcb9be3fc99fc5be2c8799a57e3cdba2c3f2d1fccb6fe37286b04570e0f09c",
+  "notes": "Agora dá para escolher não voltar para casa no final: é a chave \"Voltar para casa no final\" na tela da rota. E tem uma surpresa quando atualizar 🚀"
 }

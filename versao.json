@@ -1,7 +1,7 @@
 {
-  "versionCode": 8,
-  "versionName": "1.6.1",
-  "apk": "https://raw.githubusercontent.com/erikbrasil/rota-do-oficial-app/main/RotaDoOficial-1.6.1.apk",
-  "sha256": "8d481fc308a1fcec423a1c1aa5c1580752f49cc6cc879de12e51f6efedf1864b",
-  "notes": "Aviso de \"Cheguei\" no endereço, retornos de ontem na rota nova, aviso de endereço repetido (junta os mandados do mesmo prédio), apagar arrastando com Desfazer, backup automático no Google Drive e relatório do mês em PDF. E agora o app procura atualização toda vez que você volta para ele."
+  "versionCode": 9,
+  "versionName": "1.7",
+  "apk": "https://raw.githubusercontent.com/erikbrasil/rota-do-oficial-app/main/RotaDoOficial-1.7.apk",
+  "sha256": "8e7b02171f61fef188c15931bbae30ddb2b9d9ed1b5f231d07b3c4fbd50ad8e7",
+  "notes": "Agora dá para montar a rota no computador (erikbrasil.github.io/rota-do-oficial-app) e passar para o celular lendo um código. O Google Maps abre mostrando todas as paradas do trecho, e dá para mudar a ordem segurando e arrastando a parada."
 }

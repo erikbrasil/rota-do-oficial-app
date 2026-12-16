@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rota do Oficial no computador</title>
+  <meta name="description" content="Monte a rota do dia no computador e mande para o app Rota do Oficial no celular.">
+  <meta name="theme-color" content="#F2F2F7">
+  <link rel="icon" type="image/png" href="computador/favicon.png">
+  <link rel="apple-touch-icon" href="computador/logo.png">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="computador/app.css">
+</head>
+<body>
+  <noscript><p class="noscript">Esta página precisa do JavaScript ligado. Use o Google Chrome ou o Microsoft Edge.</p></noscript>
+
+  <div id="unsupported" class="unsupported" hidden>
+    <strong>Este navegador é antigo demais para esta página.</strong>
+    Abra no <b>Google Chrome</b> ou no <b>Microsoft Edge</b> atualizados.
+  </div>
+
+  <header class="topbar">
+    <div class="brand">
+      <img src="computador/logo.png" alt="" width="52" height="52">
+      <div>
+        <h1>Rota do Oficial</h1>
+        <p>no computador</p>
+      </div>
+    </div>
+    <div class="routename">
+      <label for="routeName">Nome da rota</label>
+      <input id="routeName" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="topactions">
+      <button type="button" class="btn ghost" id="btnPrint" title="Imprimir a lista de endereços">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z"/></svg>
+        Imprimir lista
+      </button>
+      <button type="button" class="btn ghost" id="btnNew" title="Apagar os endereços e começar outra rota">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        Nova rota
+      </button>
+      <button type="button" class="btn green big" id="btnSend">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
+        Mandar para o celular
+      </button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="side" id="side">
+
+      <details class="card help" id="help">
+        <summary><span class="q">?</span> Como usar</summary>
+        <ol class="steps">
+          <li><b>Escreva a sua casa</b> (de onde sai) e depois os endereços dos mandados: um por vez, ou cole a lista inteira.</li>
+          <li><b>Toque em “Otimizar ordem”</b> para a página achar o melhor caminho. Se quiser mudar, arraste a parada na lista ou use as setas ↑ ↓.</li>
+          <li><b>Toque em “Mandar para o celular”</b>. No celular, abra o Rota do Oficial, toque em <i>Receber rota do computador</i> e aponte a câmera para o código.</li>
+        </ol>
+        <p class="fine">Tudo fica guardado neste computador, mesmo se fechar o navegador. Para achar os endereços no mapa, a página consulta os serviços gratuitos do OpenStreetMap.</p>
+      </details>
+
+      <section class="card" id="homeCard">
+        <h2><span class="ico home-ico" aria-hidden="true"></span>Saída (casa)</h2>
+        <div id="homeView" hidden>
+          <div class="homeplace">
+            <div>
+              <div class="t" id="homeTitle"></div>
+              <div class="s" id="homeSubtitle"></div>
+            </div>
+            <button type="button" class="btn ghost small" id="btnHomeChange">Trocar</button>
+          </div>
+        </div>
+        <div id="homeEdit">
+          <div class="inputrow">
+            <input id="homeInput" type="text" placeholder="Endereço da sua casa (rua e número)" autocomplete="off" enterkeyhint="search">
+            <button type="button" class="btn primary" id="btnHomeSearch">Salvar</button>
+          </div>
+          <div class="results" id="homeResults"></div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="returnHome" checked>
+          <span class="track" aria-hidden="true"><span class="knob"></span></span>
+          <span class="lbl">Voltar para casa no final</span>
+        </label>
+      </section>
+
+      <section class="card" id="addCard">
+        <h2><span class="ico plus-ico" aria-hidden="true"></span>Adicionar endereço</h2>
+        <div class="segmented" role="tablist">
+          <button type="button" role="tab" id="tabOne" class="on" aria-selected="true">Um endereço</button>
+          <button type="button" role="tab" id="tabList" aria-selected="false">Colar lista</button>
+        </div>
+
+        <div id="paneOne">
+          <div class="inputrow">
+            <input id="addrInput" type="text" placeholder="Rua, número e bairro — ou só o CEP" autocomplete="off" enterkeyhint="search">
+            <button type="button" class="btn primary" id="btnSearch">Procurar</button>
+          </div>
+          <details class="more" id="moreData">
+            <summary>Mais dados (destinatário, processo…)</summary>
+            <div class="fields" id="addFields"></div>
+          </details>
+          <div class="results" id="addResults"></div>
+        </div>
+
+        <div id="paneList" hidden>
+          <textarea id="pasteInput" rows="7" placeholder="Cole aqui os endereços, um por linha.&#10;Exemplo:&#10;Rua Augusta, 1500&#10;Av. Paulista, 1578&#10;01310-200"></textarea>
+          <div class="pasterow">
+            <button type="button" class="btn primary" id="btnPaste">Procurar todos</button>
+            <span class="hint" id="pasteCount"></span>
+          </div>
+          <div class="progress" id="pasteProgress" hidden>
+            <div class="bar"><div class="fill" id="pasteFill"></div></div>
+            <div class="progline">
+              <span id="pasteLabel">Procurando…</span>
+              <button type="button" class="btn ghost small" id="btnPasteStop">Parar</button>
+            </div>
+          </div>
+          <div class="pasteresult" id="pasteResult" hidden></div>
+        </div>
+      </section>
+
+      <section class="card stopscard" id="stopsCard">
+        <div class="stopshead">
+          <div>
+            <h2>Paradas</h2>
+            <div class="totals" id="totals">Nenhuma parada</div>
+            <div class="optimized" id="optimizedNote" hidden>Ordem otimizada pelas ruas ✓</div>
+          </div>
+          <button type="button" class="btn primary" id="btnOptimize">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17c3 0 4-10 8-10s5 10 8 10"/><circle cx="4" cy="17" r="2"/><circle cx="20" cy="17" r="2"/></svg>
+            Otimizar ordem
+          </button>
+        </div>
+        <ol class="stops" id="stopList"></ol>
+        <div class="empty" id="emptyList">
+          <p><b>Nenhum endereço ainda.</b></p>
+          <p>Digite um endereço acima e aperte <b>Enter</b>, ou use <b>Colar lista</b>.</p>
+        </div>
+      </section>
+    </section>
+
+    <section class="mapwrap">
+      <div id="map" aria-label="Mapa"></div>
+      <div class="mapbtns">
+        <button type="button" class="btn white" id="btnFit">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+          Ver todas
+        </button>
+      </div>
+      <div class="maptip" id="mapTip" hidden></div>
+    </section>
+  </main>
+
+  <!-- Mandar para o celular -->
+  <div class="modal" id="sendModal" hidden>
+    <div class="sheet send" role="dialog" aria-modal="true" aria-labelledby="sendTitle">
+      <button type="button" class="close" data-close aria-label="Fechar">×</button>
+      <div class="sendgrid">
+        <div class="qrcol">
+          <div class="qrbox"><canvas id="qrCanvas" aria-label="Código para o celular ler"></canvas></div>
+          <div class="qrnav" id="qrNav" hidden>
+            <button type="button" class="btn white round" id="qrPrev" aria-label="Parte anterior">‹</button>
+            <div class="qrpart">
+              <div id="qrPartLabel">Parte 1 de 2</div>
+              <div class="dots" id="qrDots"></div>
+            </div>
+            <button type="button" class="btn white round" id="qrNext" aria-label="Próxima parte">›</button>
+          </div>
+        </div>
+        <div class="sendinfo">
+          <h2 id="sendTitle">Mandar para o celular</h2>
+          <p class="sendsum" id="sendSummary"></p>
+          <div class="instr">
+            <div class="phone-ico" aria-hidden="true"></div>
+            <p>No celular: abra o <b>Rota do Oficial</b>, toque em <b>Receber rota do computador</b> e aponte a câmera para o código. Se forem vários, deixe a câmera apontada até completar.</p>
+          </div>
+          <p class="warn" id="sendWarn" hidden></p>
+          <div class="sendbtns">
+            <button type="button" class="btn secondary big" id="btnCopy">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+              <span>Copiar para mandar no WhatsApp</span>
+            </button>
+            <a class="btn link" id="btnWhats" href="https://web.whatsapp.com/" target="_blank" rel="noopener noreferrer">Abrir WhatsApp Web ↗</a>
+          </div>
+          <p class="fine">A rota fica guardada só neste computador e no seu celular. O código passa direto da tela para o celular.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Editar parada -->
+  <div class="modal" id="editModal" hidden>
+    <div class="sheet edit" role="dialog" aria-modal="true" aria-labelledby="editTitle">
+      <button type="button" class="close" data-close aria-label="Fechar">×</button>
+      <h2 id="editTitle">Editar parada</h2>
+      <label class="fl" for="editAddr">Endereço</label>
+      <div class="inputrow">
+        <input id="editAddr" type="text" autocomplete="off" enterkeyhint="search">
+        <button type="button" class="btn ghost" id="btnEditSearch">Procurar</button>
+      </div>
+      <div class="editloc" id="editLoc"></div>
+      <div class="results" id="editResults"></div>
+      <div class="fields" id="editFields"></div>
+      <div class="sheetbtns">
+        <button type="button" class="btn ghost" id="btnEditPlace">Marcar no mapa</button>
+        <span class="grow"></span>
+        <button type="button" class="btn ghost" data-close>Cancelar</button>
+        <button type="button" class="btn primary" id="btnEditSave">Salvar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirmação -->
+  <div class="modal" id="confirmModal" hidden>
+    <div class="sheet confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirmText">
+      <p id="confirmText"></p>
+      <div class="sheetbtns">
+        <button type="button" class="btn ghost" id="confirmNo">Cancelar</button>
+        <button type="button" class="btn red" id="confirmYes">Sim</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden>
+    <span id="toastText"></span>
+    <button type="button" id="toastAction" hidden>Desfazer</button>
+  </div>
+
+  <!-- Só aparece na impressão -->
+  <section id="printArea" aria-hidden="true"></section>
+
+  <script>
+    (function () {
+      var ok = false;
+      try { new CompressionStream('deflate-raw'); ok = !!(window.fetch && window.localStorage && window.TextEncoder); } catch (e) {}
+      if (!ok) document.getElementById('unsupported').hidden = false;
+    })();
+  </script>
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="vendor/sortablejs/Sortable.min.js"></script>
+  <script src="vendor/qrcode-generator/qrcode.js"></script>
+  <script src="computador/transfer.js"></script>
+  <script src="computador/app.js"></script>
+</body>
+</html>

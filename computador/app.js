@@ -17,6 +17,14 @@
   const OSRM = 'https://router.project-osrm.org';
   const OSRM_TRIP_MAX = 100; // o servidor público recusa mais que isso ("TooBig")
   const FAR_KM = 80;
+  const SCALES = [1, 1.15, 1.3, 1.45]; // A− / A / A+
+  /** Situações que já foram resolvidas no celular (a parada não entra mais na rota de hoje). */
+  const DONE_STATUS = {
+    CUMPRIDO: { label: 'Cumprida', pill: 'green', icon: '✓' },
+    NEGATIVO: { label: 'Negativa', pill: 'red', icon: '✕' },
+    RETORNAR: { label: 'Retornar', pill: 'orange', icon: '↻' }
+  };
+  const isDone = (s) => !!(s && DONE_STATUS[s.status]);
 
   // ================= Utilidades =================
 
@@ -128,7 +136,10 @@
       process: String(s.process || ''),
       type: String(s.type || ''),
       phone: String(s.phone || ''),
-      notes: String(s.notes || '')
+      notes: String(s.notes || ''),
+      // Vieram do celular: devolvidos sempre iguais (id curto da parada e situação).
+      pid: String(s.pid || ''),
+      status: String(s.status || '')
     };
   }
 
@@ -140,7 +151,10 @@
       day: r.day || '',
       returnHome: r.returnHome !== false,
       optimized: r.optimized || false,
-      stops: Array.isArray(r.stops) ? r.stops.filter((s) => s && typeof s === 'object').map(normalizeStop) : []
+      routeId: typeof r.routeId === 'string' ? r.routeId : '',
+      // "stops" = paradas que faltam (a rota de hoje); "done" = já feitas no celular, só para mostrar e devolver.
+      stops: Array.isArray(r.stops) ? r.stops.filter((s) => s && typeof s === 'object').map(normalizeStop) : [],
+      done: Array.isArray(r.done) ? r.done.filter((s) => s && typeof s === 'object').map(normalizeStop) : []
     };
     if (!out.name.trim() || (out.nameAuto && out.day !== todayKey())) {
       out.name = defaultRouteName();
@@ -157,7 +171,9 @@
 
   let route = loadRoute();
   let home = loadHome();
-  let ui = Object.assign({ tab: 'one', helpSeen: false, moreOpen: false }, readJson(KEY_UI) || {});
+  let ui = Object.assign({ tab: 'one', helpSeen: false, moreOpen: false, scale: 1, split: 40, doneOpen: true }, readJson(KEY_UI) || {});
+  if (!SCALES.includes(ui.scale)) ui.scale = 1;
+  ui.split = Math.min(70, Math.max(30, +ui.split || 40));
   let selectedId = null;
   let routeInfo = null; // {distance, duration} do traçado atual pelas ruas
 
@@ -173,10 +189,12 @@
   function saveUi() { writeJson(KEY_UI, ui); }
 
   function findStop(id) { return route.stops.find((s) => s.id === id) || null; }
+  function findAny(id) { return findStop(id) || route.done.find((s) => s.id === id) || null; }
   function stopIndex(id) { return route.stops.findIndex((s) => s.id === id); }
 
   /** Toda mudança passa por aqui: guarda, redesenha a lista e o mapa e recalcula o traçado. */
   function commit() {
+    if (!route.stops.length && !route.done.length) route.routeId = ''; // página vazia: não é mais a rota do celular
     saveRoute();
     renderList();
     syncMarkers();
@@ -620,19 +638,56 @@
 
   const HOUSE_SVG = '<svg viewBox="0 0 24 24"><path d="M12 3 2 11.5h3V21h5.5v-6h3v6H19v-9.5h3z"/></svg>';
 
+  /** Tamanho em pixels que acompanha a letra escolhida (o CSS usa rem). */
+  const px = (n) => Math.round(n * ui.scale);
+
   function pinIcon(n, sel, approx) {
     const cls = 'pin' + (sel ? ' sel' : '') + (approx ? ' approx' : '') + (n >= 100 ? ' n3' : '');
-    return L.divIcon({ className: 'pin-wrap', html: '<div class="' + cls + '">' + n + '</div>', iconSize: [36, 36], iconAnchor: [18, 18], tooltipAnchor: [0, -20] });
+    const d = px(38);
+    return L.divIcon({ className: 'pin-wrap', html: '<div class="' + cls + '">' + n + '</div>', iconSize: [d, d], iconAnchor: [d / 2, d / 2], tooltipAnchor: [0, -d / 2 - 2] });
+  }
+
+  function donePinIcon(s, sel) {
+    const d = px(26);
+    return L.divIcon({ className: 'pin-wrap', html: '<div class="pin donepin' + (sel ? ' sel' : '') + '">' + DONE_STATUS[s.status].icon + '</div>', iconSize: [d, d], iconAnchor: [d / 2, d / 2], tooltipAnchor: [0, -d / 2 - 2] });
+  }
+
+  /** Já feitas: bolinhas cinzas, sem número, sem arrastar e fora do traçado. */
+  function syncDoneMarkers(seen) {
+    route.done.forEach((s) => {
+      if (!hasCoords(s)) return;
+      seen.add(s.id);
+      const sel = s.id === selectedId;
+      const key = 'done|' + s.status + '|' + sel + '|' + ui.scale;
+      let m = markers.get(s.id);
+      if (!m) {
+        const id = s.id;
+        m = L.marker([s.lat, s.lng], { icon: donePinIcon(s, sel), keyboard: false, zIndexOffset: -500 });
+        m.on('click', () => select(id, 'map'));
+        m.bindTooltip('', { direction: 'top', className: 'tip', offset: [0, -2] });
+        m.addTo(map);
+        markers.set(s.id, m);
+        m._rdoKey = key;
+      } else if (m._rdoKey !== key) {
+        m.setIcon(donePinIcon(s, sel));
+        m._rdoKey = key;
+      }
+      m.setLatLng([s.lat, s.lng]);
+      m.setTooltipContent('Já feita (' + DONE_STATUS[s.status].label + '): ' + esc(s.title));
+      m.setZIndexOffset(sel ? 2000 : -500);
+    });
   }
 
   function syncMarkers() {
     const seen = new Set();
+    syncDoneMarkers(seen);
     route.stops.forEach((s, i) => {
       if (!hasCoords(s)) return;
       seen.add(s.id);
       const sel = s.id === selectedId;
-      const key = (i + 1) + '|' + sel + '|' + (!s.exact && !s.adjusted);
+      const key = (i + 1) + '|' + sel + '|' + (!s.exact && !s.adjusted) + '|' + ui.scale;
       let m = markers.get(s.id);
+      if (m && m._rdoKey && m._rdoKey.startsWith('done|')) { m.remove(); markers.delete(s.id); m = null; }
       if (!m) {
         m = L.marker([s.lat, s.lng], { icon: pinIcon(i + 1, sel, !s.exact && !s.adjusted), draggable: true, keyboard: false, autoPan: true });
         m._rdoKey = key;
@@ -675,7 +730,7 @@
     }
     if (!homeMarker) {
       homeMarker = L.marker([home.lat, home.lng], {
-        icon: L.divIcon({ className: 'pin-wrap', html: '<div class="homepin">' + HOUSE_SVG + '</div>', iconSize: [44, 44], iconAnchor: [22, 22], tooltipAnchor: [0, -24] }),
+        icon: homeIcon(),
         draggable: true,
         keyboard: false,
         zIndexOffset: 1500
@@ -693,12 +748,19 @@
       });
     } else {
       homeMarker.setLatLng([home.lat, home.lng]);
+      if (homeMarker._rdoScale !== ui.scale) homeMarker.setIcon(homeIcon());
     }
+    homeMarker._rdoScale = ui.scale;
     homeMarker.setTooltipContent('Casa (saída): ' + esc(home.title));
   }
 
+  function homeIcon() {
+    const d = px(44);
+    return L.divIcon({ className: 'pin-wrap', html: '<div class="homepin">' + HOUSE_SVG + '</div>', iconSize: [d, d], iconAnchor: [d / 2, d / 2], tooltipAnchor: [0, -d / 2 - 2] });
+  }
+
   function fitAll() {
-    const pts = route.stops.filter(hasCoords).map((s) => [s.lat, s.lng]);
+    const pts = route.stops.concat(route.done).filter(hasCoords).map((s) => [s.lat, s.lng]);
     if (home) pts.push([home.lat, home.lng]);
     if (!pts.length) map.setView([SP.lat, SP.lng], 12);
     else if (pts.length === 1) map.setView(pts[0], 14);
@@ -915,10 +977,37 @@
     '</li>';
   }
 
+  function doneRowHtml(s) {
+    const st = DONE_STATUS[s.status];
+    const meta = [s.recipient, s.type].filter(Boolean).map(esc).join(' <span class="sep">·</span> ');
+    return '<li class="stop done' + (s.id === selectedId ? ' sel' : '') + '" data-id="' + esc(s.id) + '" title="Já feita no celular">' +
+      '<span class="num" aria-hidden="true">' + st.icon + '</span>' +
+      '<div class="info">' +
+        '<div class="t">' + esc(s.title) + '</div>' +
+        (s.subtitle ? '<div class="s">' + esc(s.subtitle) + '</div>' : '') +
+        (meta ? '<div class="m">' + meta + '</div>' : '') +
+        '<div class="pills"><span class="pill ' + st.pill + '">' + st.label + '</span></div>' +
+      '</div>' +
+    '</li>';
+  }
+
+  function renderDone() {
+    const g = $('#doneGroup');
+    g.hidden = !route.done.length;
+    $('#doneCount').textContent = route.done.length;
+    $('#doneList').innerHTML = route.done.map(doneRowHtml).join('');
+  }
+
+  function renderRouteMeta() {
+    $('#fromPhoneNote').hidden = !route.routeId;
+  }
+
   function renderList() {
     const n = route.stops.length;
     stopList.innerHTML = route.stops.map((s, i) => stopRowHtml(s, i, n)).join('');
-    $('#emptyList').hidden = n > 0;
+    renderDone();
+    renderRouteMeta();
+    $('#emptyList').hidden = n > 0 || route.done.length > 0;
     $('#optimizedNote').hidden = !(route.optimized && n > 1);
     $('#optimizedNote').textContent = route.optimized === 'reta' ? 'Ordem otimizada (em linha reta) ✓' : 'Ordem otimizada pelas ruas ✓';
     $('#btnOptimize').disabled = route.stops.filter(hasCoords).length < 2;
@@ -928,7 +1017,8 @@
   function renderTotals(calculating) {
     const n = route.stops.length;
     const el = $('#totals');
-    if (!n) { el.textContent = 'Nenhuma parada'; return; }
+    const doneTxt = route.done.length ? plural(route.done.length, 'já feita', 'já feitas') : '';
+    if (!n) { el.textContent = route.done.length ? 'Nenhuma parada faltando · ' + doneTxt : 'Nenhuma parada'; return; }
     const parts = [esc(plural(n, 'parada', 'paradas'))];
     if (routeInfo) {
       parts.push(fmtKm(routeInfo.distance));
@@ -938,9 +1028,19 @@
     }
     const missing = route.stops.filter((s) => !hasCoords(s)).length;
     if (missing) parts.push('<span class="miss">' + missing + ' sem mapa</span>');
+    if (doneTxt) parts.push(doneTxt);
     el.innerHTML = parts.join(' · ');
     el.title = routeInfo && home && route.returnHome ? 'Inclui a volta para casa' : '';
+    updateSticky();
   }
+
+  /** O cabeçalho "Paradas" fica preso no alto da lista, menos quando ficaria grande demais (letra grande, tela baixa). */
+  function updateSticky() {
+    const head = document.querySelector('.stopshead');
+    const side = $('#side');
+    if (head && side) head.classList.toggle('nosticky', head.offsetHeight > side.clientHeight * 0.25);
+  }
+  window.addEventListener('resize', () => updateSticky());
 
   /** Durante o arrasto, os números mudam na hora (também no cartão que segue o mouse). */
   function renumberDom() {
@@ -980,14 +1080,16 @@
     if (i < 0) return;
     const [s] = route.stops.splice(i, 1);
     if (selectedId === id) selectedId = null;
+    const routeId = route.routeId;
     commit();
-    undoDelete = { s, i };
+    undoDelete = { s, i, routeId };
     toast('Apagado: ' + s.title, {
       action: 'Desfazer',
       ms: 7000,
       onAction: () => {
         if (!undoDelete) return;
         route.stops.splice(Math.min(undoDelete.i, route.stops.length), 0, undoDelete.s);
+        if (!route.routeId) route.routeId = undoDelete.routeId;
         selectedId = undoDelete.s.id;
         undoDelete = null;
         commit();
@@ -997,12 +1099,13 @@
 
   function select(id, from) {
     selectedId = id;
-    for (const li of stopList.children) li.classList.toggle('sel', li.dataset.id === id);
+    document.querySelectorAll('#stopList > li, #doneList > li').forEach((li) => li.classList.toggle('sel', li.dataset.id === id));
     syncMarkers();
-    const s = findStop(id);
+    const s = findAny(id);
     if (!s) return;
     if (from === 'map') {
-      const li = stopList.querySelector('[data-id="' + CSS.escape(id) + '"]');
+      const li = document.querySelector('#stopList > [data-id="' + CSS.escape(id) + '"], #doneList > [data-id="' + CSS.escape(id) + '"]');
+      if (li && li.closest('#doneGroup')) $('#doneGroup').open = true;
       if (li) li.scrollIntoView({ block: 'center', behavior: 'smooth' });
     } else if (hasCoords(s)) {
       showOnMap(s);
@@ -1023,6 +1126,13 @@
     else if (act === 'edit') openEdit(id);
     else if (act === 'del') deleteStop(id);
   });
+
+  $('#doneList').addEventListener('click', (e) => {
+    const li = e.target.closest('.stop');
+    if (li) select(li.dataset.id, 'list');
+  });
+  $('#doneGroup').open = ui.doneOpen !== false;
+  $('#doneGroup').addEventListener('toggle', () => { ui.doneOpen = $('#doneGroup').open; saveUi(); });
 
   Sortable.create(stopList, {
     animation: 160,
@@ -1561,10 +1671,11 @@
 
   // ================= Confirmação =================
 
-  function confirmBox(text, yesLabel) {
+  function confirmBox(text, yesLabel, kind) {
     return new Promise((resolve) => {
       $('#confirmText').textContent = text;
       $('#confirmYes').textContent = yesLabel || 'Sim';
+      $('#confirmYes').className = 'btn ' + (kind === 'primary' ? 'primary' : 'red');
       const m = $('#confirmModal');
       openModal(m);
       $('#confirmNo').focus();
@@ -1582,19 +1693,24 @@
   // ================= Nova rota =================
 
   $('#btnNew').addEventListener('click', async () => {
-    if (!route.stops.length) {
+    const total = route.stops.length + route.done.length;
+    if (!total) {
       route.name = defaultRouteName();
       route.nameAuto = true;
       route.day = todayKey();
+      route.routeId = '';
       routeName.value = route.name;
       saveRoute();
+      renderRouteMeta();
       addrInput.focus();
       return;
     }
-    const ok = await confirmBox('Começar uma rota nova? Os ' + route.stops.length + ' endereços desta lista serão apagados. A casa continua guardada.', 'Começar rota nova');
+    const ok = await confirmBox('Começar uma rota nova? ' + (total === 1 ? 'O endereço desta lista será apagado.' : 'Os ' + total + ' endereços desta lista serão apagados.') + ' A casa continua guardada.', 'Começar rota nova');
     if (!ok) return;
     const snapshot = JSON.parse(JSON.stringify(route));
     route.stops = [];
+    route.done = [];
+    route.routeId = '';
     route.optimized = false;
     route.name = defaultRouteName();
     route.nameAuto = true;
@@ -1622,12 +1738,14 @@
   let qrIndex = 0;
   let qrTimer = null;
 
+  /** O que vai para o celular: as já feitas primeiro (na ordem em que vieram), depois as que faltam, na ordem da lista. */
   function buildRoutePayload() {
     return {
       name: (route.name || '').trim() || defaultRouteName(),
+      routeId: route.routeId || '',
       endMode: route.returnHome ? 'VOLTAR_INICIO' : 'ULTIMA_PARADA',
       start: home ? { lat: home.lat, lng: home.lng, title: home.title, subtitle: home.subtitle } : null,
-      stops: route.stops.map((s) => ({
+      stops: route.done.concat(route.stops).map((s) => ({
         title: s.title,
         subtitle: s.subtitle,
         lat: s.lat,
@@ -1637,7 +1755,9 @@
         process: s.process,
         type: s.type,
         phone: s.phone,
-        notes: s.notes
+        notes: s.notes,
+        stopId: s.pid,
+        status: s.status
       }))
     };
   }
@@ -1659,7 +1779,8 @@
     const count = qr.getModuleCount();
     const quiet = 4;
     const total = count + quiet * 2;
-    const target = Math.max(420, Math.min(560, window.innerHeight - 200));
+    // letra grande em tela baixa: o QR encolhe (nunca abaixo de 420 px) para o resto caber
+    const target = Math.max(420, Math.min(560, window.innerHeight - 200 - (ui.scale - 1) * 360));
     let cell = Math.floor(target / total);
     if (cell * total < 420) cell = Math.ceil(420 / total);
     const size = cell * total;
@@ -1703,7 +1824,7 @@
   }
 
   async function openSend() {
-    if (!route.stops.length) {
+    if (!route.stops.length && !route.done.length) {
       toast('Adicione pelo menos um endereço antes de mandar.', { kind: 'bad' });
       addrInput.focus();
       return;
@@ -1725,6 +1846,7 @@
     const n = transfer.qrTexts.length;
     const missing = route.stops.filter((s) => !hasCoords(s)).length;
     $('#sendSummary').textContent = (route.name || defaultRouteName()) + ' · ' + plural(route.stops.length, 'parada', 'paradas') +
+      (route.done.length ? ' (+ ' + plural(route.done.length, 'já feita', 'já feitas') + ')' : '') +
       (n > 1 ? ' · ' + n + ' códigos' : '');
     $('#sendWarn').hidden = !missing;
     $('#sendWarn').textContent = missing ? plural(missing, 'endereço está', 'endereços estão') + ' sem lugar no mapa. O celular vai tentar achar sozinho.' : '';
@@ -1794,6 +1916,9 @@
         (extra ? '<div class="o">' + extra + '</div>' : '') + '</td>' +
         '<td>' + esc(s.recipient) + '</td><td>' + esc(s.process) + '</td><td>' + esc(s.type) + '</td></tr>';
     }).join('');
+    const doneRows = route.done.map((s) => '<tr><td class="n">' + DONE_STATUS[s.status].icon + '</td><td><div class="t">' + esc(s.title) + '</div>' +
+      (s.subtitle ? '<div class="s">' + esc(s.subtitle) + '</div>' : '') + '</td><td>' + esc(s.recipient) + '</td><td>' + esc(s.process) +
+      '</td><td>' + esc(DONE_STATUS[s.status].label) + '</td></tr>').join('');
     const now = new Date();
     const info = [plural(route.stops.length, 'parada', 'paradas')];
     if (routeInfo) info.push(fmtKm(routeInfo.distance), fmtDur(routeInfo.duration) + ' dirigindo');
@@ -1802,15 +1927,239 @@
       '<p class="sub">' + esc(info.join(' · ')) + '</p>' +
       '<table><thead><tr><th>Nº</th><th>Endereço</th><th>Destinatário</th><th>Processo</th><th>Tipo</th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="5">Nenhuma parada.</td></tr>') + '</tbody></table>' +
+      (doneRows ? '<h2 class="doneh">Já feitas no celular</h2><table class="donet"><thead><tr><th></th><th>Endereço</th><th>Destinatário</th><th>Processo</th><th>Situação</th></tr></thead><tbody>' + doneRows + '</tbody></table>' : '') +
       '<p class="foot">Rota do Oficial no computador · impresso em ' + now.toLocaleDateString('pt-BR') + ' às ' +
       now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + '</p>';
   }
   window.addEventListener('beforeprint', fillPrint);
   $('#btnPrint').addEventListener('click', () => {
-    if (!route.stops.length) { toast('A lista está vazia.', { kind: 'bad' }); return; }
+    if (!route.stops.length && !route.done.length) { toast('A lista está vazia.', { kind: 'bad' }); return; }
     fillPrint();
     window.print();
   });
+
+  // ================= Receber do celular =================
+
+  function restoreSnapshot(snap) {
+    route = snap.route;
+    home = snap.home;
+    saveHome();
+    selectedId = null;
+    routeName.value = route.name;
+    returnHome.checked = route.returnHome;
+    renderHome();
+    commit();
+    fitAll();
+  }
+
+  /** Troca a rota da página pela que veio do celular. Devolve a anterior (para o "Desfazer"). */
+  function applyImport(p) {
+    const before = { route: JSON.parse(JSON.stringify(route)), home: home ? Object.assign({}, home) : null };
+    const stops = p.stops.map((x) => normalizeStop({
+      title: x.title,
+      subtitle: x.subtitle,
+      lat: x.lat,
+      lng: x.lng,
+      exact: hasCoords(x), // o celular já sabe o lugar certo: volta com fixo = 1
+      far: hasCoords(x) && distM(SP, x) > FAR_KM * 1000,
+      query: x.title,
+      recipient: x.recipient,
+      process: x.process,
+      type: x.type,
+      phone: x.phone,
+      notes: x.notes,
+      pid: x.stopId,
+      status: x.status
+    }));
+    route = {
+      name: p.name || defaultRouteName(),
+      nameAuto: !p.name,
+      day: todayKey(),
+      returnHome: p.endMode !== 'ULTIMA_PARADA',
+      optimized: false,
+      routeId: p.routeId || '',
+      done: stops.filter(isDone),
+      stops: stops.filter((x) => !isDone(x))
+    };
+    if (p.start && !(home && distM(home, p.start) < 30)) {
+      home = { title: p.start.title, subtitle: p.start.subtitle || '', lat: p.start.lat, lng: p.start.lng, exact: true, adjusted: false, text: p.start.title };
+    }
+    saveHome();
+    selectedId = null;
+    routeName.value = route.name;
+    returnHome.checked = route.returnHome;
+    renderHome();
+    commit();
+    fitAll();
+    return before;
+  }
+
+  async function offerImport(p) {
+    const n = p.stops.length;
+    if (!n) {
+      toast('A rota que veio do celular está vazia.', { kind: 'bad', ms: 6000 });
+      return false;
+    }
+    if (route.stops.length || route.done.length) {
+      const ok = await confirmBox('Abrir a rota que veio do celular (' + plural(n, 'parada', 'paradas') + ')? A rota que está aqui será substituída.', 'Abrir', 'primary');
+      if (!ok) return false;
+    }
+    const before = applyImport(p);
+    const done = route.done.length;
+    toast('Rota do celular aberta: ' + plural(n, 'parada', 'paradas') + (done ? ' (' + plural(done, 'já feita', 'já feitas') + ')' : '') + '.', {
+      kind: 'good',
+      action: 'Desfazer',
+      ms: 9000,
+      onAction: () => restoreSnapshot(before)
+    });
+    return true;
+  }
+
+  /*
+   * Link que o celular manda pelo WhatsApp:
+   *   https://erikbrasil.github.io/rota-do-oficial-app/#rota=RDO1:<base64url>
+   * O que vem depois do "#" (o fragmento) fica só no navegador: ele nunca é enviado ao servidor
+   * (GitHub Pages), então a rota não passa por ninguém. Depois de lido, sai do endereço.
+   */
+  async function checkHash() {
+    const h = location.hash || '';
+    const at = h.indexOf('rota=');
+    if (at < 0) return;
+    const raw = h.slice(at + 5);
+    history.replaceState(null, '', location.pathname + location.search);
+    let p;
+    try {
+      p = await RDOTransfer.decodeAnyText(raw);
+    } catch (e) {
+      toast('O link da rota veio incompleto ou estragado. Peça para mandar de novo.', { kind: 'bad', ms: 9000 });
+      return;
+    }
+    await offerImport(p);
+  }
+  window.addEventListener('hashchange', checkHash);
+
+  const receiveInput = $('#receiveInput');
+  let receivePayload = null;
+  let receiveSeq = 0;
+  let receiveTimer = null;
+
+  async function checkReceive() {
+    const text = receiveInput.value;
+    const seq = ++receiveSeq;
+    const msg = $('#receiveMsg');
+    receivePayload = null;
+    $('#btnReceiveOpen').disabled = true;
+    if (!text.trim()) { msg.textContent = ''; msg.className = 'receivemsg'; return; }
+    try {
+      const p = await RDOTransfer.decodeAnyText(text);
+      if (seq !== receiveSeq) return;
+      receivePayload = p;
+      const done = p.stops.filter(isDone).length;
+      msg.className = 'receivemsg ok';
+      msg.textContent = '✓ Achei: ' + (p.name || 'rota sem nome') + ' · ' + plural(p.stops.length, 'parada', 'paradas') +
+        (done ? ' (' + plural(done, 'já feita', 'já feitas') + ')' : '') + '.';
+      $('#btnReceiveOpen').disabled = !p.stops.length;
+    } catch (e) {
+      if (seq !== receiveSeq) return;
+      msg.className = 'receivemsg err';
+      msg.textContent = 'Não achei uma rota neste texto. Confira se copiou a mensagem inteira.';
+    }
+  }
+
+  async function openReceived() {
+    if (!receivePayload) { await checkReceive(); if (!receivePayload) return; }
+    const p = receivePayload;
+    closeModal($('#receiveModal'));
+    const ok = await offerImport(p);
+    if (ok) receiveInput.value = '';
+  }
+
+  receiveInput.addEventListener('input', () => { clearTimeout(receiveTimer); receiveTimer = setTimeout(checkReceive, 250); });
+  receiveInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); openReceived(); } });
+  $('#btnReceiveOpen').addEventListener('click', openReceived);
+  $('#btnReceive').addEventListener('click', () => {
+    openModal($('#receiveModal'));
+    $('#toast').hidden = true;
+    checkReceive();
+    receiveInput.focus();
+    receiveInput.select();
+  });
+
+  // ================= Letra maior / menor =================
+
+  function applyScale(scale) {
+    if (!SCALES.includes(scale)) scale = 1;
+    const changed = ui.scale !== scale;
+    ui.scale = scale;
+    document.documentElement.style.fontSize = (scale * 100) + '%';
+    const i = SCALES.indexOf(scale);
+    $('#fontDown').disabled = i <= 0;
+    $('#fontUp').disabled = i >= SCALES.length - 1;
+    $('#fontReset').classList.toggle('on', i === 0);
+    $('.tslabel').innerHTML = 'Letra<small>' + Math.round(scale * 100) + '%</small>';
+    $('.textsize').title = 'Tamanho da letra: ' + Math.round(scale * 100) + '%';
+    if (changed) {
+      saveUi();
+      syncMarkers();
+      scheduleMapResize();
+      updateSticky();
+      if (!$('#sendModal').hidden && transfer) showPart(qrIndex);
+    }
+  }
+  $('#fontDown').addEventListener('click', () => applyScale(SCALES[Math.max(0, SCALES.indexOf(ui.scale) - 1)]));
+  $('#fontUp').addEventListener('click', () => applyScale(SCALES[Math.min(SCALES.length - 1, SCALES.indexOf(ui.scale) + 1)]));
+  $('#fontReset').addEventListener('click', () => applyScale(1));
+
+  // ================= Divisória entre a lista e o mapa =================
+
+  const layoutEl = $('.layout');
+  const splitter = $('#splitter');
+  let resizeRaf = 0;
+  function scheduleMapResize() {
+    cancelAnimationFrame(resizeRaf);
+    resizeRaf = requestAnimationFrame(() => map.invalidateSize({ pan: false }));
+  }
+  function applySplit(pct, save) {
+    pct = Math.min(70, Math.max(30, Math.round(pct * 10) / 10));
+    ui.split = pct;
+    layoutEl.style.setProperty('--split', pct + '%');
+    splitter.setAttribute('aria-valuenow', String(Math.round(pct)));
+    if (save) saveUi();
+    scheduleMapResize();
+    updateSticky();
+  }
+  splitter.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    splitter.setPointerCapture(e.pointerId);
+    splitter.classList.add('drag');
+    document.body.classList.add('splitting');
+    const half = splitter.getBoundingClientRect().width / 2;
+    const move = (ev) => {
+      const r = layoutEl.getBoundingClientRect();
+      applySplit(((ev.clientX - r.left - half) / r.width) * 100, false);
+    };
+    const up = () => {
+      try { splitter.releasePointerCapture(e.pointerId); } catch (err) { /* já solto */ }
+      splitter.removeEventListener('pointermove', move);
+      splitter.removeEventListener('pointerup', up);
+      splitter.removeEventListener('pointercancel', up);
+      splitter.classList.remove('drag');
+      document.body.classList.remove('splitting');
+      saveUi();
+      scheduleMapResize();
+    };
+    splitter.addEventListener('pointermove', move);
+    splitter.addEventListener('pointerup', up);
+    splitter.addEventListener('pointercancel', up);
+  });
+  splitter.addEventListener('keydown', (e) => {
+    const step = { ArrowLeft: -2, ArrowRight: 2, Home: -100, End: 100 }[e.key];
+    if (step === undefined) return;
+    e.preventDefault();
+    applySplit(ui.split + step, true);
+  });
+  splitter.addEventListener('dblclick', () => applySplit(40, true));
 
   // ================= Aviso rápido =================
 
@@ -1871,6 +2220,8 @@
   // ================= Início =================
 
   setTab(ui.tab === 'list' ? 'list' : 'one');
+  applyScale(ui.scale);
+  applySplit(ui.split, false);
   renderHome();
   renderList();
   syncMarkers();
@@ -1879,12 +2230,14 @@
   saveRoute();
   if (!home) homeInput.focus({ preventScroll: true });
   else addrInput.focus({ preventScroll: true });
+  checkHash();
 
   // Para conferência e testes (não muda nada).
   window.RotaApp = {
     state: () => JSON.parse(JSON.stringify({ route, home })),
     payload: buildRoutePayload,
     encode: () => RDOTransfer.encode(buildRoutePayload()),
+    split: (pct) => applySplit(pct, true),
     parseAddress: parseAddress,
     geocode: geocode
   };

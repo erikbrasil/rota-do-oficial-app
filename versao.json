@@ -1,7 +1,7 @@
 {
-  "versionCode": 9,
-  "versionName": "1.7",
-  "apk": "https://raw.githubusercontent.com/erikbrasil/rota-do-oficial-app/main/RotaDoOficial-1.7.apk",
-  "sha256": "8e7b02171f61fef188c15931bbae30ddb2b9d9ed1b5f231d07b3c4fbd50ad8e7",
-  "notes": "Agora dá para montar a rota no computador (erikbrasil.github.io/rota-do-oficial-app) e passar para o celular lendo um código. O Google Maps abre mostrando todas as paradas do trecho, e dá para mudar a ordem segurando e arrastando a parada."
+  "versionCode": 10,
+  "versionName": "1.8",
+  "apk": "https://raw.githubusercontent.com/erikbrasil/rota-do-oficial-app/main/RotaDoOficial-1.8.apk",
+  "sha256": "19cd66382c9a8185ef8b6b1961b2f1de8e3617c4cac1659557518bdc994c88d3",
+  "notes": "Agora a rota vai do celular para o computador e volta: na rota, toque nos três pontinhos e em \"Mandar para o computador\". Arrumou lá e mandou de volta? O app atualiza a mesma rota e guarda os resultados e as fotos."
 }

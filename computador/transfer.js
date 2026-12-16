@@ -4,9 +4,14 @@
  * Texto (UTF-8, linhas separadas por "\n"):
  *   RDO1
  *   N\t<nome da rota>
+ *   I\t<id da rota no celular>                     (opcional: só se a rota veio do celular)
  *   S\t<lat>\t<lng>\t<título>\t<subtítulo>          (só se houver casa)
  *   E\t<VOLTAR_INICIO | ULTIMA_PARADA>
- *   P\t<título>\t<subtítulo>\t<lat>\t<lng>\t<fixo>\t<destinatário>\t<processo>\t<tipo>\t<telefone>\t<observação>
+ *   P\t<título>\t<subtítulo>\t<lat>\t<lng>\t<fixo>\t<destinatário>\t<processo>\t<tipo>\t<telefone>\t<observação>\t<id da parada>\t<situação>
+ *
+ * Os dois últimos campos de P são opcionais (quem lê aceita 11 ou 13 campos). Esta página sempre escreve 13:
+ * id da parada = 8 primeiros caracteres do id da parada no celular (vazio se foi criada aqui);
+ * situação = PENDENTE | CUMPRIDO | NEGATIVO | RETORNAR (vazio = PENDENTE), devolvida igual ao que veio.
  *
  * Compressão: deflate-raw (RFC 1951, sem cabeçalho zlib).
  * QR: Base45 (RFC 9285) em pedaços de até 1000 caracteres, cada um "RDO:<ID>:<k>/<n>:<pedaço>".
@@ -36,13 +41,14 @@
 
   /**
    * route = {
-   *   name, endMode: 'VOLTAR_INICIO' | 'ULTIMA_PARADA',
+   *   name, routeId, endMode: 'VOLTAR_INICIO' | 'ULTIMA_PARADA',
    *   start: {lat, lng, title, subtitle} | null,
-   *   stops: [{title, subtitle, lat, lng, fixed, recipient, process, type, phone, notes}]
+   *   stops: [{title, subtitle, lat, lng, fixed, recipient, process, type, phone, notes, stopId, status}]
    * }
    */
   function buildPlainText(route) {
     var lines = ['RDO1', 'N\t' + clean(route.name)];
+    if (clean(route.routeId)) lines.push('I\t' + clean(route.routeId));
     var s = route.start;
     if (s && hasCoord(s.lat, s.lng)) {
       lines.push(['S', coord(s.lat), coord(s.lng), clean(s.title), clean(s.subtitle)].join('\t'));
@@ -61,7 +67,9 @@
         clean(p.process),
         clean(p.type),
         clean(p.phone),
-        clean(p.notes)
+        clean(p.notes),
+        clean(p.stopId),
+        clean(p.status)
       ].join('\t'));
     });
     return lines.join('\n');
@@ -151,9 +159,12 @@
     return id;
   }
 
+  /** Pedaços seguidos de no máximo 1000 letras, todos do mesmo tamanho (os QR ficam iguais, mais fáceis de ler). */
   function splitPieces(b45) {
+    var n = Math.max(1, Math.ceil(b45.length / PIECE));
+    var size = Math.ceil(b45.length / n) || PIECE;
     var pieces = [];
-    for (var i = 0; i < b45.length; i += PIECE) pieces.push(b45.slice(i, i + PIECE));
+    for (var i = 0; i < b45.length; i += size) pieces.push(b45.slice(i, i + size));
     if (!pieces.length) pieces.push('');
     return pieces;
   }
@@ -183,6 +194,104 @@
     });
   }
 
+  function num(v) {
+    var t = String(v === undefined ? '' : v).trim();
+    if (!t) return null;
+    var n = Number(t);
+    return isFinite(n) ? n : null;
+  }
+
+  /**
+   * Lê o texto simples (o contrário de buildPlainText). Aceita linhas com \r\n, linha em branco no fim,
+   * P com 11 ou 13 campos e tipos de linha desconhecidos (ignorados). Devolve null se não for RDO1.
+   */
+  function parsePlainText(text) {
+    var lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+    if ((lines[0] || '').trim() !== 'RDO1') return null;
+    var out = { name: '', routeId: '', start: null, endMode: 'VOLTAR_INICIO', stops: [] };
+    for (var i = 1; i < lines.length; i++) {
+      var line = lines[i];
+      if (!line.trim()) continue;
+      var f = line.split('\t');
+      var at = function (k) { return (f[k] === undefined ? '' : f[k]).trim(); };
+      var lat;
+      var lng;
+      switch (f[0]) {
+        case 'N': out.name = at(1); break;
+        case 'I': out.routeId = at(1); break;
+        case 'E': out.endMode = at(1) === 'ULTIMA_PARADA' ? 'ULTIMA_PARADA' : 'VOLTAR_INICIO'; break;
+        case 'S':
+          lat = num(at(1));
+          lng = num(at(2));
+          if (lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+            out.start = { lat: lat, lng: lng, title: at(3) || 'Saída', subtitle: at(4) };
+          }
+          break;
+        case 'P':
+          if (!at(1)) break;
+          lat = num(at(3));
+          lng = num(at(4));
+          var ok = lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+          out.stops.push({
+            title: at(1), subtitle: at(2),
+            lat: ok ? lat : null, lng: ok ? lng : null,
+            fixed: ok && at(5) === '1',
+            recipient: at(6), process: at(7), type: at(8), phone: at(9), notes: at(10),
+            stopId: at(11), status: at(12)
+          });
+          break;
+        default: break;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Acha "RDO1:<base64url>" num texto colado: o link inteiro (".../#rota=RDO1:..."), só o texto,
+   * com palavras em volta ou quebrado em várias linhas. Devolve as tentativas, da mais provável para a menos.
+   * Cada tentativa: {text, joined}; joined = veio de juntar linhas (pode ter grudado o começo da palavra seguinte).
+   */
+  function findTextCandidates(input) {
+    var raw = String(input || '');
+    var variants = [raw];
+    try { variants.push(decodeURIComponent(raw)); } catch (e) { /* % solto: ignora */ }
+    variants.push(raw.replace(/%3A/gi, ':'));
+    var out = [];
+    var seen = {};
+    var add = function (t, joined) { if (t && !seen[t]) { seen[t] = 1; out.push({ text: t, joined: joined }); } };
+    variants.forEach(function (v) {
+      var re = /RDO1:([A-Za-z0-9_-]{8,})/g;
+      var m;
+      while ((m = re.exec(v))) add('RDO1:' + m[1], false);
+    });
+    variants.forEach(function (v) {
+      var m = /RDO1:([A-Za-z0-9_-]{8,})/.exec(v.replace(/\s+/g, ''));
+      if (m) add('RDO1:' + m[1], true);
+    });
+    return out;
+  }
+
+  /** Do texto colado (ou do pedaço do link) para a rota já lida. Rejeita se nada servir. */
+  function decodeAnyText(input) {
+    var tries = [];
+    findTextCandidates(input).forEach(function (c) {
+      tries.push(c.text);
+      // linhas juntadas: a palavra da linha seguinte pode ter grudado no fim; tenta tirar até 40 letras
+      if (c.joined) for (var k = 1; k <= 40 && c.text.length - k > 12; k++) tries.push(c.text.slice(0, c.text.length - k));
+    });
+    var i = 0;
+    var next = function () {
+      if (i >= tries.length) return Promise.reject(new Error('Não achei uma rota neste texto.'));
+      var t = tries[i++];
+      return decodeText(t).then(function (plain) {
+        var r = parsePlainText(plain);
+        if (!r) throw new Error('não é RDO1');
+        return r;
+      }).catch(next);
+    };
+    return next();
+  }
+
   /** Volta do QR (todas as partes, em qualquer ordem) para o texto simples. Usado na conferência. */
   function decodeQrTexts(texts) {
     var parts = [];
@@ -204,7 +313,9 @@
   function decodeText(text) {
     var m = /^RDO1:([A-Za-z0-9_-]+)$/.exec(String(text).trim());
     if (!m) return Promise.reject(new Error('Texto inválido'));
-    return inflateRaw(base64urlDecode(m[1])).then(function (b) { return new TextDecoder().decode(b); });
+    var bytes;
+    try { bytes = base64urlDecode(m[1]); } catch (e) { return Promise.reject(e); }
+    return inflateRaw(bytes).then(function (b) { return new TextDecoder('utf-8', { fatal: true }).decode(b); });
   }
 
   global.RDOTransfer = {
@@ -219,6 +330,9 @@
     randomId: randomId,
     encode: encode,
     decodeQrTexts: decodeQrTexts,
-    decodeText: decodeText
+    decodeText: decodeText,
+    parsePlainText: parsePlainText,
+    findTextCandidates: findTextCandidates,
+    decodeAnyText: decodeAnyText
   };
 })(window);

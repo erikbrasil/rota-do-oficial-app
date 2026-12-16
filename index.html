@@ -10,6 +10,13 @@
   <link rel="apple-touch-icon" href="computador/logo.png">
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="computador/app.css">
+  <script>
+    // Tamanho da letra escolhido (A− / A / A+): aplica antes de desenhar a página.
+    try {
+      var rdoUi = JSON.parse(localStorage.getItem('rdo-computador:tela:v1') || '{}');
+      if (rdoUi.scale) document.documentElement.style.fontSize = (100 * rdoUi.scale) + '%';
+    } catch (e) {}
+  </script>
 </head>
 <body>
   <noscript><p class="noscript">Esta página precisa do JavaScript ligado. Use o Google Chrome ou o Microsoft Edge.</p></noscript>
@@ -27,18 +34,16 @@
         <p>no computador</p>
       </div>
     </div>
-    <div class="routename">
-      <label for="routeName">Nome da rota</label>
-      <input id="routeName" type="text" maxlength="80" autocomplete="off" spellcheck="false">
-    </div>
     <div class="topactions">
-      <button type="button" class="btn ghost" id="btnPrint" title="Imprimir a lista de endereços">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z"/></svg>
-        Imprimir lista
-      </button>
-      <button type="button" class="btn ghost" id="btnNew" title="Apagar os endereços e começar outra rota">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-        Nova rota
+      <div class="textsize" role="group" aria-label="Tamanho da letra">
+        <span class="tslabel">Letra</span>
+        <button type="button" class="tsbtn minus" id="fontDown" title="Letra menor" aria-label="Letra menor">A−</button>
+        <button type="button" class="tsbtn mid" id="fontReset" title="Letra normal" aria-label="Letra normal">A</button>
+        <button type="button" class="tsbtn plus" id="fontUp" title="Letra maior" aria-label="Letra maior">A+</button>
+      </div>
+      <button type="button" class="btn secondary" id="btnReceive" title="Trazer para cá a rota que está no celular">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="2" width="11" height="19" rx="2.2"/><path d="M8 17.5h1M16 12h6M19 9l3 3-3 3"/></svg>
+        Receber do celular
       </button>
       <button type="button" class="btn green big" id="btnSend">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
@@ -57,8 +62,28 @@
           <li><b>Toque em “Otimizar ordem”</b> para a página achar o melhor caminho. Se quiser mudar, arraste a parada na lista ou use as setas ↑ ↓.</li>
           <li><b>Toque em “Mandar para o celular”</b>. No celular, abra o Rota do Oficial, toque em <i>Receber rota do computador</i> e aponte a câmera para o código.</li>
         </ol>
+        <p class="fine">Para trazer a rota do celular para cá, use <b>Receber do celular</b> (no alto, à direita). Para aumentar a letra, use <b>A+</b>. Para dar mais espaço à lista, arraste a barra entre a lista e o mapa.</p>
         <p class="fine">Tudo fica guardado neste computador, mesmo se fechar o navegador. Para achar os endereços no mapa, a página consulta os serviços gratuitos do OpenStreetMap.</p>
       </details>
+
+      <section class="card routecard" id="routeCard">
+        <label class="fl first" for="routeName">Nome da rota</label>
+        <input id="routeName" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+        <p class="fromphone" id="fromPhoneNote" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
+          Esta rota veio do celular.
+        </p>
+        <div class="routebtns">
+          <button type="button" class="btn ghost" id="btnNew" title="Apagar os endereços e começar outra rota">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            Nova rota
+          </button>
+          <button type="button" class="btn ghost" id="btnPrint" title="Imprimir a lista de endereços">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z"/></svg>
+            Imprimir lista
+          </button>
+        </div>
+      </section>
 
       <section class="card" id="homeCard">
         <h2><span class="ico home-ico" aria-hidden="true"></span>Saída (casa)</h2>
@@ -133,6 +158,10 @@
             Otimizar ordem
           </button>
         </div>
+        <details class="donegroup" id="doneGroup" open hidden>
+          <summary><span class="dg-title">Já feitas</span> <span class="dg-count" id="doneCount">0</span><span class="dg-hint">no celular</span></summary>
+          <ol class="stops donelist" id="doneList"></ol>
+        </details>
         <ol class="stops" id="stopList"></ol>
         <div class="empty" id="emptyList">
           <p><b>Nenhum endereço ainda.</b></p>
@@ -140,6 +169,11 @@
         </div>
       </section>
     </section>
+
+    <div class="splitter" id="splitter" role="separator" aria-orientation="vertical" aria-label="Largura da lista (arraste ou use as setas)"
+         aria-valuemin="30" aria-valuemax="70" aria-valuenow="40" tabindex="0" title="Arraste para dar mais espaço à lista ou ao mapa">
+      <span class="splitgrip" aria-hidden="true"></span>
+    </div>
 
     <section class="mapwrap">
       <div id="map" aria-label="Mapa"></div>
@@ -186,6 +220,27 @@
           </div>
           <p class="fine">A rota fica guardada só neste computador e no seu celular. O código passa direto da tela para o celular.</p>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Receber do celular -->
+  <div class="modal" id="receiveModal" hidden>
+    <div class="sheet receive" role="dialog" aria-modal="true" aria-labelledby="receiveTitle">
+      <button type="button" class="close" data-close aria-label="Fechar">×</button>
+      <h2 id="receiveTitle">Receber do celular</h2>
+      <div class="instr">
+        <div class="phone-ico" aria-hidden="true"></div>
+        <p>No celular: abra a rota, toque nos três pontinhos (•••) e em <b>Mandar para o computador</b>. Mande para você mesmo no WhatsApp. Aqui no computador, abra o WhatsApp Web e clique no link — ou copie e cole aqui.</p>
+      </div>
+      <label class="fl" for="receiveInput">Cole aqui o link ou o texto que veio do celular</label>
+      <textarea id="receiveInput" rows="5" spellcheck="false" placeholder="https://erikbrasil.github.io/rota-do-oficial-app/#rota=RDO1:…"></textarea>
+      <div class="receivemsg" id="receiveMsg" aria-live="polite"></div>
+      <div class="sheetbtns">
+        <a class="btn link" href="https://web.whatsapp.com/" target="_blank" rel="noopener noreferrer">Abrir WhatsApp Web ↗</a>
+        <span class="grow"></span>
+        <button type="button" class="btn ghost" data-close>Cancelar</button>
+        <button type="button" class="btn primary" id="btnReceiveOpen" disabled>Abrir rota</button>
       </div>
     </div>
   </div>

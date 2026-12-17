@@ -8,6 +8,7 @@
   <meta name="theme-color" content="#F2F2F7">
   <link rel="icon" type="image/png" href="computador/favicon.png">
   <link rel="apple-touch-icon" href="computador/logo.png">
+  <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="computador/app.css">
   <script>
@@ -55,6 +56,18 @@
   <main class="layout">
     <section class="side" id="side">
 
+      <section class="card installcard" id="installCard" hidden>
+        <img src="computador/icon-192.png" alt="" class="installicon">
+        <div class="installtext">
+          <b>Quer o Rota do Oficial como um programa?</b>
+          <span>Fica um ícone na área de trabalho e abre numa janela só dele.</span>
+          <div class="installbtns">
+            <button type="button" class="btn primary" id="btnInstall">Instalar no computador</button>
+            <button type="button" class="btn ghost small" id="btnInstallLater">Agora não</button>
+          </div>
+        </div>
+      </section>
+
       <details class="card help" id="help">
         <summary><span class="q">?</span> Como usar</summary>
         <ol class="steps">
@@ -63,6 +76,7 @@
           <li><b>Toque em “Mandar para o celular”</b>. No celular, abra o Rota do Oficial, toque em <i>Receber rota do computador</i> e aponte a câmera para o código.</li>
         </ol>
         <p class="fine">Para trazer a rota do celular para cá, use <b>Receber do celular</b> (no alto, à direita). Para aumentar a letra, use <b>A+</b>. Para dar mais espaço à lista, arraste a barra entre a lista e o mapa.</p>
+        <p class="fine">Para ter um ícone na área de trabalho: no <b>Edge</b>, menu ··· → Aplicativos → Instalar este site como um aplicativo. No <b>Chrome</b>, menu ⋮ → Transmitir, salvar e compartilhar → Instalar página como app.</p>
         <p class="fine">Tudo fica guardado neste computador, mesmo se fechar o navegador. Para achar os endereços no mapa, a página consulta os serviços gratuitos do OpenStreetMap.</p>
       </details>
 
@@ -298,5 +312,30 @@
   <script src="vendor/qrcode-generator/qrcode.js"></script>
   <script src="computador/transfer.js"></script>
   <script src="computador/app.js"></script>
+  <script>
+    // "Instalar no computador": o Chrome/Edge avisam que dá para instalar; aí mostramos o cartão.
+    (function () {
+      var card = document.getElementById('installCard');
+      var KEY = 'rdo-computador:instalar:v1';
+      var deferred = null;
+      var standalone = window.matchMedia('(display-mode: standalone)').matches;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        deferred = e;
+        var later = Number(localStorage.getItem(KEY) || 0);
+        if (!standalone && Date.now() - later > 7 * 86400000) card.hidden = false;
+      });
+      document.getElementById('btnInstall').addEventListener('click', function () {
+        if (!deferred) return;
+        deferred.prompt();
+        deferred.userChoice.finally(function () { deferred = null; card.hidden = true; });
+      });
+      document.getElementById('btnInstallLater').addEventListener('click', function () {
+        localStorage.setItem(KEY, String(Date.now()));
+        card.hidden = true;
+      });
+      window.addEventListener('appinstalled', function () { card.hidden = true; });
+    })();
+  </script>
 </body>
 </html>

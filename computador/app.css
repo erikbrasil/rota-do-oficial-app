@@ -719,3 +719,11 @@ select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmln
   #printArea tr { page-break-inside: avoid; }
   #printArea .foot { margin-top: 4mm; font-size: 9pt; color: #555; }
 }
+
+/* Cartão "Instalar no computador" */
+.installcard { display: flex; gap: 1rem; align-items: flex-start; border: 0.125rem solid #007AFF33; }
+.installcard[hidden] { display: none; }
+.installicon { width: 3.5rem; height: 3.5rem; border-radius: 0.8rem; flex: none; }
+.installtext { display: flex; flex-direction: column; gap: 0.35rem; min-width: 0; }
+.installtext span { color: #6E6E73; }
+.installbtns { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; margin-top: 0.4rem; }
